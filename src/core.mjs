@@ -1,0 +1,129 @@
+/**
+ * Core filtering & token-bloat auditing logic for mcp-trim.
+ * Zero external dependencies.
+ */
+
+export function estimateTokens(value) {
+  const str = typeof value === 'string' ? value : JSON.stringify(value ?? '');
+  return Math.max(1, Math.ceil(str.length / 4));
+}
+
+export function globToRegex(pattern) {
+  const escaped = String(pattern)
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+  return new RegExp(`^${escaped}$`);
+}
+
+export function matchesAny(name, patterns) {
+  if (!patterns || patterns.length === 0) return false;
+  return patterns.some((p) => globToRegex(p).test(name));
+}
+
+export function parseCsvPatterns(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw.map((s) => String(s).trim()).filter(Boolean);
+  }
+  return String(raw)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+export function extractToolsArray(payload) {
+  if (Array.isArray(payload)) return payload;
+  if (payload && typeof payload === 'object') {
+    if (Array.isArray(payload.tools)) return payload.tools;
+    if (payload.result && Array.isArray(payload.result.tools)) return payload.result.tools;
+  }
+  return null;
+}
+
+export function filterTools(tools, { allow = [], deny = [] } = {}) {
+  if (!Array.isArray(tools)) {
+    throw new Error('tools must be an array');
+  }
+  const allowList = parseCsvPatterns(allow);
+  const denyList = parseCsvPatterns(deny);
+
+  const kept = [];
+  const blocked = [];
+  let beforeTokens = 0;
+  let afterTokens = 0;
+
+  for (const tool of tools) {
+    if (!tool || typeof tool !== 'object' || typeof tool.name !== 'string') {
+      throw new Error('Each tool must be an object with a string "name"');
+    }
+    const tokens = estimateTokens(tool);
+    beforeTokens += tokens;
+
+    const isAllowed = allowList.length === 0 || matchesAny(tool.name, allowList);
+    const isDenied = denyList.length > 0 && matchesAny(tool.name, denyList);
+
+    if (isAllowed && !isDenied) {
+      kept.push({ ...tool, _tokens: tokens });
+      afterTokens += tokens;
+    } else {
+      blocked.push({ name: tool.name, tokens });
+    }
+  }
+
+  const savedTokens = Math.max(0, beforeTokens - afterTokens);
+  const savedPct = beforeTokens > 0 ? Math.round((savedTokens / beforeTokens) * 1000) / 10 : 0;
+
+  return {
+    kept,
+    blocked,
+    stats: {
+      totalTools: tools.length,
+      keptTools: kept.length,
+      blockedTools: blocked.length,
+      beforeTokens,
+      afterTokens,
+      savedTokens,
+      savedPct,
+    },
+  };
+}
+
+export function isToolAllowed(toolName, { allow = [], deny = [] } = {}) {
+  const allowList = parseCsvPatterns(allow);
+  const denyList = parseCsvPatterns(deny);
+  const isAllowed = allowList.length === 0 || matchesAny(toolName, allowList);
+  const isDenied = denyList.length > 0 && matchesAny(toolName, denyList);
+  return isAllowed && !isDenied;
+}
+
+export function auditToolsPayload(payload, { allow = [], deny = [] } = {}) {
+  const tools = extractToolsArray(payload);
+  if (!tools) {
+    throw new Error('Payload must be a tools array, { tools: [...] }, or JSON-RPC { result: { tools: [...] } }');
+  }
+  const { kept, blocked, stats } = filterTools(tools, { allow, deny });
+  const breakdown = tools
+    .map((t) => ({
+      name: t.name,
+      tokens: estimateTokens(t),
+      status: kept.some((k) => k.name === t.name) ? 'kept' : 'blocked',
+    }))
+    .sort((a, b) => b.tokens - a.tokens);
+
+  const allowArg = parseCsvPatterns(allow).join(',');
+  const denyArg = parseCsvPatterns(deny).join(',');
+  const flags = [
+    allowArg ? `--allow ${allowArg}` : '',
+    denyArg ? `--deny ${denyArg}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return {
+    stats,
+    breakdown,
+    blocked,
+    cliCommand: `npx mcp-trim ${flags ? flags + ' ' : ''}-- <your-mcp-command>`,
+  };
+}
