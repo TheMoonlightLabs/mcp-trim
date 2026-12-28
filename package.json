@@ -1,0 +1,14 @@
+{
+  "name": "mcp-trim",
+  "version": "0.1.0",
+  "description": "Zero-config MCP stdio proxy & token-bloat auditor. Filter tools/list by allow/deny globs and cut LLM context overhead by up to 90%.",
+  "type": "module",
+  "bin": {
+    "mcp-trim": "./bin/mcp-trim.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": ["mcp", "model-context-protocol", "cli", "proxy", "llm", "context-window"],
+  "license": "MIT"
+}
