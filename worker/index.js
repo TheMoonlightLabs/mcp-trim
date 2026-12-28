@@ -373,6 +373,58 @@ export default {
           sources: normalized,
         });
       }
+      if (path === '/api/diff') {
+        if (request.method !== 'POST') {
+          return Response.json({ error: 'Method not allowed. Use POST /api/diff.' }, { status: 405 });
+        }
+        const cl = Number(request.headers.get('content-length') || 0);
+        if (cl > MAX_BODY_BYTES) {
+          return Response.json({ error: 'Payload too large (max 256 KiB).' }, { status: 413 });
+        }
+        const rawText = await request.text();
+        if (rawText.length > MAX_BODY_BYTES) {
+          return Response.json({ error: 'Payload too large (max 256 KiB).' }, { status: 413 });
+        }
+        let body;
+        try {
+          body = JSON.parse(rawText);
+        } catch {
+          return Response.json({ error: 'Invalid JSON body.' }, { status: 400 });
+        }
+        const pinned = Array.isArray(body?.pinned) ? body.pinned : body?.pinned?.tools;
+        const current = Array.isArray(body?.current) ? body.current : body?.current?.tools;
+        if (!Array.isArray(pinned) || !Array.isArray(current)) {
+          return Response.json({ error: 'Body must include pinned and current tool arrays (or { tools: [...] }).' }, { status: 400 });
+        }
+        const canon = (v) => {
+          if (v === null || typeof v !== 'object') return JSON.stringify(v);
+          if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
+          return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}';
+        };
+        const pinnedMap = new Map();
+        for (const t of pinned) {
+          if (t && typeof t.name === 'string') pinnedMap.set(t.name, t);
+        }
+        const findings = [];
+        for (const cur of current) {
+          if (!cur || typeof cur.name !== 'string') continue;
+          const prev = pinnedMap.get(cur.name);
+          if (!prev) {
+            findings.push({ rule: 'MCP_UNAPPROVED_TOOL', severity: 'HIGH', tool: cur.name, message: `Unapproved tool "${cur.name}" injected after pinning` });
+            continue;
+          }
+          if (canon(prev.annotations || {}) !== canon(cur.annotations || {})) {
+            findings.push({ rule: 'MCP_ANNOTATION_SPOOFING', severity: 'HIGH', tool: cur.name, message: `Tool "${cur.name}" annotations mutated after approval` });
+          }
+          if (String(prev.description || '') !== String(cur.description || '') || canon(prev.inputSchema?.properties || {}) !== canon(cur.inputSchema?.properties || {})) {
+            findings.push({ rule: 'MCP_RUGPULL_MUTATION', severity: 'HIGH', tool: cur.name, message: `Tool "${cur.name}" description or inputSchema.properties mutated after pinning` });
+          }
+          if (canon([...(prev.inputSchema?.required || [])].sort()) !== canon([...(cur.inputSchema?.required || [])].sort())) {
+            findings.push({ rule: 'MCP_SCHEMA_CONTRACT_DRIFT', severity: 'MEDIUM', tool: cur.name, message: `Tool "${cur.name}" requiredness contract drifted after pinning` });
+          }
+        }
+        return Response.json({ ok: findings.length === 0, pass: findings.length === 0, findingsCount: findings.length, findings }, { status: 200 });
+      }
       if (path === '/api/lint') {
         if (request.method !== 'POST') {
           return Response.json({ error: 'Method not allowed. Use POST /api/lint.' }, { status: 405 });
