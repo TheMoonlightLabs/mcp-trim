@@ -128,3 +128,40 @@ export function auditToolsPayload(payload, { allow = [], deny = [] } = {}) {
     cliCommand: `npx mcp-trim ${flags ? flags + ' ' : ''}-- <your-mcp-command>`,
   };
 }
+
+const VALID_SOURCE_STATUSES = new Set(['searched', 'failed', 'timed_out', 'rate_limited']);
+
+export function wrapSourceEnvelope(sources) {
+  if (!Array.isArray(sources)) {
+    throw new Error('sources must be an array');
+  }
+  const counts = { searched: 0, failed: 0, timed_out: 0, rate_limited: 0 };
+  const normalized = sources.map((item) => {
+    if (!item || typeof item !== 'object' || typeof item.source !== 'string' || !item.source.trim()) {
+      throw new Error('Each source entry must have a non-empty string "source"');
+    }
+    const status = String(item.status || '');
+    if (!VALID_SOURCE_STATUSES.has(status)) {
+      throw new Error(`Invalid status "${status}". Must be one of: searched, failed, timed_out, rate_limited`);
+    }
+    counts[status] += 1;
+    return {
+      source: item.source.trim(),
+      status,
+      latency_ms: typeof item.latency_ms === 'number' && item.latency_ms >= 0 ? Math.round(item.latency_ms) : 0,
+      result_count: Array.isArray(item.results) ? item.results.length : (typeof item.result_count === 'number' ? item.result_count : 0),
+      error: item.error ? String(item.error) : null,
+    };
+  });
+
+  const partial_failure = counts.failed > 0 || counts.timed_out > 0 || counts.rate_limited > 0;
+  return {
+    ok: true,
+    summary: {
+      total: normalized.length,
+      ...counts,
+      partial_failure,
+    },
+    sources: normalized,
+  };
+}
