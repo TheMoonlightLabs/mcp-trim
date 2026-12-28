@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { auditToolsPayload, filterTools, isToolAllowed, wrapSourceEnvelope } from '../src/core.mjs';
+import { auditToolsPayload, filterTools, isToolAllowed, lintMcpTools, wrapSourceEnvelope } from '../src/core.mjs';
 
 const SAMPLE_TOOLS = [
   { name: 'read_file', description: 'Read a file from disk', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } },
@@ -57,4 +57,16 @@ test('wrapSourceEnvelope tracks searched, failed, timed_out, rate_limited', () =
   assert.equal(env.summary.rate_limited, 1);
   assert.equal(env.summary.partial_failure, true);
   assert.equal(env.sources[0].result_count, 1);
+});
+
+test('lintMcpTools detects MCP_TOOL_NAME_COLLISION and MCP_MUTATING_NO_IDEMPOTENCY_KEY (sig-008)', () => {
+  const res = lintMcpTools([
+    { name: 'send_message', inputSchema: { type: 'object', properties: { to: { type: 'string' } } } },
+    { name: 'send_message', inputSchema: { type: 'object', properties: { to: { type: 'string' }, idempotency_key: { type: 'string' } } } },
+    { name: 'create_charge', inputSchema: { type: 'object', properties: { amount: { type: 'number' }, idempotency_key: { type: 'string' } } } },
+  ]);
+  assert.equal(res.ok, false);
+  assert.equal(res.findingsCount, 2);
+  assert.equal(res.findings[0].rule, 'MCP_MUTATING_NO_IDEMPOTENCY_KEY');
+  assert.equal(res.findings[1].rule, 'MCP_TOOL_NAME_COLLISION');
 });
