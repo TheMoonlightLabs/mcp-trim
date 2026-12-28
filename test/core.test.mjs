@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { auditToolsPayload, filterTools, isToolAllowed } from '../src/core.mjs';
+
+const SAMPLE_TOOLS = [
+  { name: 'read_file', description: 'Read a file from disk', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } },
+  { name: 'search_code', description: 'Search code across repo', inputSchema: { type: 'object', properties: { q: { type: 'string' } } } },
+  { name: 'delete_repo', description: 'Delete an entire repository permanently', inputSchema: { type: 'object', properties: { repo: { type: 'string' } } } },
+  { name: 'create_issue', description: 'Create a GitHub issue', inputSchema: { type: 'object', properties: { title: { type: 'string' } } } },
+];
+
+test('filterTools with allow glob keeps matching tools and calculates token savings', () => {
+  const res = filterTools(SAMPLE_TOOLS, { allow: ['read_*', 'search_*'] });
+  assert.equal(res.stats.totalTools, 4);
+  assert.equal(res.stats.keptTools, 2);
+  assert.equal(res.stats.blockedTools, 2);
+  assert.ok(res.stats.savedTokens > 0);
+  assert.ok(res.stats.savedPct > 40);
+  assert.deepEqual(res.kept.map((t) => t.name), ['read_file', 'search_code']);
+});
+
+test('filterTools with deny glob overrides allow', () => {
+  const res = filterTools(SAMPLE_TOOLS, { allow: ['*'], deny: ['delete_*'] });
+  assert.equal(res.stats.keptTools, 3);
+  assert.equal(res.blocked[0].name, 'delete_repo');
+});
+
+test('isToolAllowed enforces policy for tools/call', () => {
+  assert.equal(isToolAllowed('read_file', { allow: ['read_*'] }), true);
+  assert.equal(isToolAllowed('delete_repo', { allow: ['read_*'] }), false);
+  assert.equal(isToolAllowed('read_file', { deny: ['read_*'] }), false);
+});
+
+test('auditToolsPayload handles JSON-RPC tools/list and returns CLI command', () => {
+  const payload = { jsonrpc: '2.0', id: 1, result: { tools: SAMPLE_TOOLS } };
+  const report = auditToolsPayload(payload, { allow: 'read_*', deny: '*_repo' });
+  assert.equal(report.stats.keptTools, 1);
+  assert.equal(report.breakdown.length, 4);
+  assert.match(report.cliCommand, /--allow read_\*/);
+  assert.match(report.cliCommand, /--deny \*_repo/);
+});
+
+test('auditToolsPayload throws on invalid payload', () => {
+  assert.throws(() => auditToolsPayload({ foo: 'bar' }), /Payload must be/);
+});
