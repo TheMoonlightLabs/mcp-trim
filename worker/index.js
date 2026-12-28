@@ -74,9 +74,10 @@ function auditToolsPayload(payload, { allow = [], deny = [] } = {}) {
   const savedTokens = Math.max(0, beforeTokens - afterTokens);
   const savedPct = beforeTokens > 0 ? Math.round((savedTokens / beforeTokens) * 1000) / 10 : 0;
 
+  const shellSafe = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
   const flags = [
-    allowList.length ? `--allow "${allowList.join(',')}"` : '',
-    denyList.length ? `--deny "${denyList.join(',')}"` : '',
+    allowList.length ? `--allow ${shellSafe(allowList.join(','))}` : '',
+    denyList.length ? `--deny ${shellSafe(denyList.join(','))}` : '',
   ].filter(Boolean).join(' ');
 
   return {
@@ -307,7 +308,14 @@ export default {
       const path = url.pathname;
 
       if (request.method === 'GET' && path === '/') {
-        return new Response(HTML_UI, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+        return new Response(HTML_UI, {
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'X-Content-Type-Options': 'nosniff',
+            'X-Frame-Options': 'DENY',
+            'Content-Security-Policy': "default-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.gstatic.com",
+          },
+        });
       }
       if (request.method === 'GET' && path === '/health') {
         return Response.json({ ok: true, service: 'mcp-trim', version: '0.1.0' });
@@ -368,6 +376,10 @@ export default {
       if (path === '/api/audit') {
         if (request.method !== 'POST') {
           return Response.json({ error: 'Method not allowed. Use POST /api/audit.' }, { status: 405 });
+        }
+        const cl = Number(request.headers.get('content-length') || 0);
+        if (cl > MAX_BODY_BYTES) {
+          return Response.json({ error: 'Payload too large (max 256 KiB).' }, { status: 413 });
         }
         const rawText = await request.text();
         if (rawText.length > MAX_BODY_BYTES) {
