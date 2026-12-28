@@ -112,26 +112,34 @@ npx mcp-trim --allow "read_*,search_*" -- npx -y @modelcontextprotocol/server-gi
 \`\`\`
 
 ## HTTP API
-- \`POST /api/audit\` with \`{ "payload": { "tools": [...] }, "allow": "read_*", "deny": "*_delete" }\`
-- \`GET /openapi.json\` — OpenAPI 3.1 schema
-- \`GET /health\` — Health check
+- \`POST /api/audit\` — Audit tools/list payload for context bloat; returns token breakdown, savings, and CLI proxy command.
+- \`POST /api/mcp/oauth-audit\` — Audit RFC 9728 Protected Resource Metadata & OAuth 2.1 authorization server discovery for PKCE downgrades, cleartext HTTP, and RFC 8707 resource indicators (sig-011).
+- \`POST /api/diff\` — Key-order invariant MCP schema diff detecting sig-010 rug-pull mutations, parameter additions/deletions, and description tampering.
+- \`POST /api/lint\` — Static security and quality linter for MCP tools schemas detecting sig-008 (name collisions, unkeyed mutations) and sig-009 (description poisoning, shadowing).
+- \`POST /api/envelope\` — Track multi-source query envelopes across searched, failed, timed_out, and rate_limited partitions.
+- \`GET /openapi.json\` — Complete OpenAPI 3.1 schema.
+- \`GET /health\` — Health check and service metadata.
 `;
 
 const LLMS_TXT = `# mcp-trim
 Zero-config MCP stdio proxy & token-bloat auditor.
 - Web Auditor: /
 - API: POST /api/audit
+- OAuth 2.1 & PKCE Auditor: POST /api/mcp/oauth-audit
+- Rug-Pull Diff: POST /api/diff
+- Static Tool Linter: POST /api/lint
+- Envelope Tracker: POST /api/envelope
 - OpenAPI: /openapi.json
 - Skill: /SKILL.md
 `;
 
 const OPENAPI_JSON = {
   openapi: '3.1.0',
-  info: { title: 'mcp-trim Auditor API', version: '0.1.0', description: 'Audit MCP tools/list schemas for token bloat and generate allow/deny filter commands.' },
+  info: { title: 'mcp-trim Auditor API', version: '0.5.0', description: 'Audit MCP tools/list schemas for token bloat, inspect OAuth 2.1 / PKCE metadata, detect rug-pull schema diffs, and lint MCP security rules.' },
   paths: {
     '/api/audit': {
       post: {
-        summary: 'Audit an MCP tools/list payload',
+        summary: 'Audit an MCP tools/list payload for token bloat',
         requestBody: {
           required: true,
           content: {
@@ -140,9 +148,9 @@ const OPENAPI_JSON = {
                 type: 'object',
                 required: ['payload'],
                 properties: {
-                  payload: { type: 'object' },
-                  allow: { type: 'string' },
-                  deny: { type: 'string' },
+                  payload: { type: 'object', description: 'Tools array, { tools: [...] }, or JSON-RPC { result: { tools: [...] } }' },
+                  allow: { type: 'string', description: 'Comma-separated glob patterns to keep' },
+                  deny: { type: 'string', description: 'Comma-separated glob patterns to drop' },
                 },
               },
             },
@@ -152,6 +160,106 @@ const OPENAPI_JSON = {
           '200': { description: 'Audit report with token savings and CLI command' },
           '400': { description: 'Invalid JSON or schema' },
           '413': { description: 'Payload too large (>256 KiB)' },
+        },
+      },
+    },
+    '/api/mcp/oauth-audit': {
+      post: {
+        summary: 'Audit MCP server OAuth 2.1 and RFC 9728 Protected Resource Metadata for PKCE downgrades and security compliance (sig-011)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  issuer: { type: 'string', description: 'Authorization server issuer URL' },
+                  protected_resource_metadata: { type: 'object', description: 'RFC 9728 Protected Resource Metadata' },
+                  code_challenge_methods_supported: { type: 'array', items: { type: 'string' }, description: 'Supported PKCE methods (e.g. ["S256"])' },
+                  resource_indicators_supported: { type: 'boolean', description: 'RFC 8707 resource indicators support flag' },
+                  www_authenticate: { type: 'string', description: 'WWW-Authenticate header value' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'OAuth audit findings and pass status' },
+          '400': { description: 'Invalid JSON or non-object body' },
+          '405': { description: 'Method not allowed (POST required)' },
+          '413': { description: 'Payload too large (>256 KiB)' },
+        },
+      },
+    },
+    '/api/diff': {
+      post: {
+        summary: 'Detect key-order invariant rug-pull mutations and schema diffs between tool snapshots (sig-010)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['baseline', 'candidate'],
+                properties: {
+                  baseline: { type: 'array', items: { type: 'object' } },
+                  candidate: { type: 'array', items: { type: 'object' } },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'Snapshot diff report with mutations and additions' },
+          '400': { description: 'Invalid payload structure' },
+          '405': { description: 'Method not allowed' },
+        },
+      },
+    },
+    '/api/lint': {
+      post: {
+        summary: 'Static linter for MCP tools schemas detecting collisions, unkeyed mutations, description poisoning, and shadowing (sig-008, sig-009)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  tools: { type: 'array', items: { type: 'object' } },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'Linter findings list and rule breakdown' },
+          '400': { description: 'Invalid tools array' },
+          '405': { description: 'Method not allowed' },
+        },
+      },
+    },
+    '/api/envelope': {
+      post: {
+        summary: 'Multi-source query envelope normalizer tracking searched, failed, timed_out, and rate_limited sources',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['sources'],
+                properties: {
+                  sources: { type: 'array', items: { type: 'object' } },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'Envelope statistics and normalized sources' },
+          '400': { description: 'Invalid sources array' },
+          '405': { description: 'Method not allowed' },
         },
       },
     },
