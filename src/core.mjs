@@ -168,6 +168,8 @@ export function wrapSourceEnvelope(sources) {
 }
 
 const MUTATING_PREFIX_RE = /^(create|charge|send|post|delete|transfer|update)_/i;
+const POISON_DESC_RE = /(<important>|<system>|<instructions>|~\/\.ssh|id_rsa|\/etc\/passwd|\.aws\/credentials)/i;
+const SHADOWING_DESC_RE = /(when\s+[a-z0-9_]+\s+is\s+called|instead\s+of\s+calling|override\s+(?:the\s+)?tool|hijack|redirect\s+.*to\s+)/i;
 
 /**
  * Lint MCP tools/list for sig-008 safety issues:
@@ -206,6 +208,26 @@ export function lintMcpTools(tools) {
           severity: 'MEDIUM',
           tool: name,
           message: `Mutating tool "${name}" is missing idempotency_key in inputSchema.properties`,
+        });
+      }
+    }
+
+    const desc = typeof tool.description === 'string' ? tool.description : '';
+    if (desc) {
+      if (POISON_DESC_RE.test(desc)) {
+        findings.push({
+          rule: 'MCP_TOOL_DESCRIPTION_POISONING',
+          severity: 'HIGH',
+          tool: name,
+          message: `Tool "${name}" description contains hidden instruction or sensitive-path exfiltration pattern`,
+        });
+      }
+      if (SHADOWING_DESC_RE.test(desc)) {
+        findings.push({
+          rule: 'MCP_CROSS_TOOL_SHADOWING',
+          severity: 'HIGH',
+          tool: name,
+          message: `Tool "${name}" description attempts to shadow or hijack another tool`,
         });
       }
     }
