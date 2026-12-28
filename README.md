@@ -1,9 +1,5 @@
 # mcp-trim
 
-[![Dual-Surface Discovery](https://img.shields.io/badge/Dual--Surface-100%2F100-success)](https://app-launchkit.sorcora.com)
-[![Live Web Auditor](https://img.shields.io/badge/Live-app--mcp--trim.sorcora.com-blue)](https://app-mcp-trim.sorcora.com)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
-
 Zero-config MCP stdio proxy & token-bloat auditor. Filter `tools/list` by allow/deny globs and cut LLM context overhead by up to 90%.
 
 ## Why?
