@@ -373,6 +373,49 @@ export default {
           sources: normalized,
         });
       }
+      if (path === '/api/mcp/oauth-audit') {
+        if (request.method !== 'POST') {
+          return Response.json({ error: 'Method not allowed. Use POST /api/mcp/oauth-audit.' }, { status: 405 });
+        }
+        const cl = Number(request.headers.get('content-length') || 0);
+        if (cl > MAX_BODY_BYTES) {
+          return Response.json({ error: 'Payload too large (max 256 KiB).' }, { status: 413 });
+        }
+        const rawText = await request.text();
+        if (rawText.length > MAX_BODY_BYTES) {
+          return Response.json({ error: 'Payload too large (max 256 KiB).' }, { status: 413 });
+        }
+        let body;
+        try {
+          body = JSON.parse(rawText);
+        } catch {
+          return Response.json({ error: 'Invalid JSON body.' }, { status: 400 });
+        }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          return Response.json({ error: 'Body must be a JSON object of OAuth/PRM metadata.' }, { status: 400 });
+        }
+        const findings = [];
+        const prm = body.protected_resource_metadata || body.resource_metadata;
+        const wwwAuth = String(body.www_authenticate || '');
+        if (!prm && !/resource_metadata\s*=/.test(wwwAuth)) {
+          findings.push({ rule: 'MCP_OAUTH_MISSING_PRM', severity: 'HIGH', message: 'Missing RFC 9728 Protected Resource Metadata (or WWW-Authenticate resource_metadata)' });
+        }
+        const pkce = Array.isArray(body.code_challenge_methods_supported) ? body.code_challenge_methods_supported : [];
+        if (pkce.includes('plain')) {
+          findings.push({ rule: 'MCP_OAUTH_PKCE_PLAIN', severity: 'HIGH', message: 'OAuth 2.1 forbids PKCE "plain" code_challenge_method; require S256 only' });
+        }
+        if (!pkce.includes('S256')) {
+          findings.push({ rule: 'MCP_OAUTH_PKCE_MISSING_S256', severity: 'HIGH', message: 'OAuth 2.1 requires PKCE "S256" in code_challenge_methods_supported' });
+        }
+        if (body.resource_indicators_supported !== true) {
+          findings.push({ rule: 'MCP_OAUTH_NO_RESOURCE_INDICATOR', severity: 'MEDIUM', message: 'Missing RFC 8707 resource_indicators_supported: true (cross-server token replay risk)' });
+        }
+        const issuer = String(body.issuer || '');
+        if (issuer && /^http:\/\//i.test(issuer) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(issuer)) {
+          findings.push({ rule: 'MCP_OAUTH_INSECURE_ISSUER', severity: 'HIGH', message: `Cleartext http:// issuer "${issuer}" is insecure; require https://` });
+        }
+        return Response.json({ ok: findings.length === 0, pass: findings.length === 0, findingsCount: findings.length, findings });
+      }
       if (path === '/api/diff') {
         if (request.method !== 'POST') {
           return Response.json({ error: 'Method not allowed. Use POST /api/diff.' }, { status: 405 });
