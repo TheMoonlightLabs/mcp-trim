@@ -166,3 +166,55 @@ export function wrapSourceEnvelope(sources) {
     sources: normalized,
   };
 }
+
+const MUTATING_PREFIX_RE = /^(create|charge|send|post|delete|transfer|update)_/i;
+
+/**
+ * Lint MCP tools/list for sig-008 safety issues:
+ * 1. MCP_TOOL_NAME_COLLISION (HIGH): duplicate un-namespaced tool names
+ * 2. MCP_MUTATING_NO_IDEMPOTENCY_KEY (MEDIUM): mutating tools missing idempotency_key
+ */
+export function lintMcpTools(tools) {
+  if (!Array.isArray(tools)) {
+    throw new Error('tools must be an array');
+  }
+  const seen = new Map();
+  const findings = [];
+
+  for (const tool of tools) {
+    if (!tool || typeof tool !== 'object' || typeof tool.name !== 'string') {
+      throw new Error('Each tool must be an object with a string "name"');
+    }
+    const name = tool.name.trim();
+    const prev = seen.get(name) || 0;
+    seen.set(name, prev + 1);
+    if (prev === 1) {
+      findings.push({
+        rule: 'MCP_TOOL_NAME_COLLISION',
+        severity: 'HIGH',
+        tool: name,
+        message: `Duplicate un-namespaced tool name "${name}" across MCP servers`,
+      });
+    }
+
+    if (MUTATING_PREFIX_RE.test(name)) {
+      const props = tool.inputSchema && typeof tool.inputSchema === 'object' ? tool.inputSchema.properties : null;
+      const hasIdempotency = Boolean(props && typeof props === 'object' && ('idempotency_key' in props || 'idempotencyKey' in props));
+      if (!hasIdempotency) {
+        findings.push({
+          rule: 'MCP_MUTATING_NO_IDEMPOTENCY_KEY',
+          severity: 'MEDIUM',
+          tool: name,
+          message: `Mutating tool "${name}" is missing idempotency_key in inputSchema.properties`,
+        });
+      }
+    }
+  }
+
+  return {
+    ok: findings.length === 0,
+    totalTools: tools.length,
+    findingsCount: findings.length,
+    findings,
+  };
+}
