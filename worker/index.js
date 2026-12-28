@@ -163,6 +163,15 @@ const HTML_UI = `<!doctype html>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>mcp-trim — Cut MCP Tool-Bloat by 90%</title>
+  <meta name="description" content="Cut MCP tool-bloat by 90% in 30s. Zero-config stdio MCP proxy & live token-bloat auditor." />
+  <link rel="canonical" href="https://app-mcp-trim.sorcora.com/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://app-mcp-trim.sorcora.com/" />
+  <meta property="og:title" content="mcp-trim — Cut MCP Tool-Bloat by 90%" />
+  <meta property="og:description" content="Zero-config stdio MCP proxy & live token-bloat auditor. Filter tools/list by allow/deny globs." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="mcp-trim — Cut MCP Tool-Bloat by 90%" />
+  <meta name="twitter:description" content="Cut MCP tool-bloat by 90% in 30s. Zero-config stdio MCP proxy & live token-bloat auditor." />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
