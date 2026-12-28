@@ -125,4 +125,13 @@ test('auditMcpOAuth detects sig-011 OAuth 2.1 discovery and PKCE downgrade issue
     dirty.findings.map((f) => f.rule),
     ['MCP_OAUTH_MISSING_PRM', 'MCP_OAUTH_PKCE_PLAIN', 'MCP_OAUTH_NO_RESOURCE_INDICATOR', 'MCP_OAUTH_INSECURE_ISSUER']
   );
+
+  const missingS256 = auditMcpOAuth({
+    issuer: 'https://auth.example.com',
+    www_authenticate: 'Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"',
+    code_challenge_methods_supported: [],
+    resource_indicators_supported: true,
+  });
+  assert.equal(missingS256.ok, false);
+  assert.deepEqual(missingS256.findings.map((f) => f.rule), ['MCP_OAUTH_PKCE_MISSING_S256']);
 });
