@@ -10,7 +10,8 @@ function estimateTokens(value) {
 }
 
 function globToRegex(pattern) {
-  const escaped = String(pattern)
+  const normalized = String(pattern).slice(0, 128).replace(/\*+/g, '*');
+  const escaped = normalized
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
     .replace(/\*/g, '.*')
     .replace(/\?/g, '.');
@@ -278,9 +279,10 @@ const HTML_UI = `<!doctype html>
       document.getElementById('sPct').textContent = data.stats.savedPct + '%';
       document.getElementById('sKept').textContent = data.stats.keptTools + '/' + data.stats.totalTools;
       document.getElementById('cliCmd').textContent = data.cliCommand;
+      const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
       const tbody = document.getElementById('tbody');
       tbody.innerHTML = data.breakdown.map(r =>
-        '<tr><td><code>' + r.name + '</code></td><td>' + r.tokens + '</td><td class="' + r.status + '">' + r.status + '</td></tr>'
+        '<tr><td><code>' + escapeHtml(r.name) + '</code></td><td>' + Number(r.tokens) + '</td><td class="' + escapeHtml(r.status) + '">' + escapeHtml(r.status) + '</td></tr>'
       ).join('');
     }
     document.getElementById('runBtn').addEventListener('click', runAudit);
@@ -323,6 +325,9 @@ export default {
           body = JSON.parse(rawText);
         } catch {
           return Response.json({ error: 'Invalid JSON body.' }, { status: 400 });
+        }
+        if (!body || typeof body !== 'object') {
+          return Response.json({ error: 'JSON body must be an object or array.' }, { status: 400 });
         }
         const result = auditToolsPayload(body.payload ?? body, { allow: body.allow, deny: body.deny });
         if (result.error) {
