@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { auditToolsPayload, filterTools, isToolAllowed } from '../src/core.mjs';
+import { auditToolsPayload, filterTools, isToolAllowed, wrapSourceEnvelope } from '../src/core.mjs';
 
 const SAMPLE_TOOLS = [
   { name: 'read_file', description: 'Read a file from disk', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } },
@@ -42,4 +42,19 @@ test('auditToolsPayload handles JSON-RPC tools/list and returns CLI command', ()
 
 test('auditToolsPayload throws on invalid payload', () => {
   assert.throws(() => auditToolsPayload({ foo: 'bar' }), /Payload must be/);
+});
+
+test('wrapSourceEnvelope tracks searched, failed, timed_out, rate_limited', () => {
+  const env = wrapSourceEnvelope([
+    { source: 'github', status: 'searched', latency_ms: 120, results: [{ id: 1 }] },
+    { source: 'reddit', status: 'timed_out', latency_ms: 5000, error: 'ETIMEDOUT' },
+    { source: 'hn', status: 'rate_limited', latency_ms: 45, error: '429' },
+  ]);
+  assert.equal(env.ok, true);
+  assert.equal(env.summary.total, 3);
+  assert.equal(env.summary.searched, 1);
+  assert.equal(env.summary.timed_out, 1);
+  assert.equal(env.summary.rate_limited, 1);
+  assert.equal(env.summary.partial_failure, true);
+  assert.equal(env.sources[0].result_count, 1);
 });
