@@ -9,7 +9,8 @@ export function estimateTokens(value) {
 }
 
 export function globToRegex(pattern) {
-  const escaped = String(pattern)
+  const normalized = String(pattern).slice(0, 128).replace(/\*+/g, '*');
+  const escaped = normalized
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
     .replace(/\*/g, '.*')
     .replace(/\?/g, '.');
