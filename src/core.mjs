@@ -146,11 +146,31 @@ export function wrapSourceEnvelope(sources) {
       throw new Error(`Invalid status "${status}". Must be one of: searched, failed, timed_out, rate_limited`);
     }
     counts[status] += 1;
+
+    // Parse Retry-After if present (numeric seconds or HTTP date string)
+    let retryAfterSec = null;
+    if (item.retry_after !== undefined && item.retry_after !== null) {
+      if (typeof item.retry_after === 'number') {
+        retryAfterSec = Math.max(0, Math.round(item.retry_after));
+      } else if (typeof item.retry_after === 'string') {
+        const parsedNum = parseInt(item.retry_after, 10);
+        if (!isNaN(parsedNum)) {
+          retryAfterSec = Math.max(0, parsedNum);
+        } else {
+          const dateMs = Date.parse(item.retry_after);
+          if (!isNaN(dateMs)) {
+            retryAfterSec = Math.max(0, Math.round((dateMs - Date.now()) / 1000));
+          }
+        }
+      }
+    }
+
     return {
       source: item.source.trim(),
       status,
       latency_ms: typeof item.latency_ms === 'number' && item.latency_ms >= 0 ? Math.round(item.latency_ms) : 0,
       result_count: Array.isArray(item.results) ? item.results.length : (typeof item.result_count === 'number' ? item.result_count : 0),
+      retry_after_seconds: retryAfterSec,
       error: item.error ? String(item.error) : null,
     };
   });
