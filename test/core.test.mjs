@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { auditToolsPayload, diffMcpSnapshots, filterTools, isToolAllowed, lintMcpTools, wrapSourceEnvelope } from '../src/core.mjs';
+import { auditMcpOAuth, auditToolsPayload, diffMcpSnapshots, filterTools, isToolAllowed, lintMcpTools, wrapSourceEnvelope } from '../src/core.mjs';
 
 const SAMPLE_TOOLS = [
   { name: 'read_file', description: 'Read a file from disk', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } },
@@ -102,5 +102,27 @@ test('diffMcpSnapshots is key-order invariant and detects sig-010 rug-pull mutat
   assert.deepEqual(
     dirty.findings.map((f) => f.rule),
     ['MCP_ANNOTATION_SPOOFING', 'MCP_RUGPULL_MUTATION', 'MCP_SCHEMA_CONTRACT_DRIFT', 'MCP_UNAPPROVED_TOOL']
+  );
+});
+
+test('auditMcpOAuth detects sig-011 OAuth 2.1 discovery and PKCE downgrade issues', () => {
+  const clean = auditMcpOAuth({
+    issuer: 'https://auth.example.com',
+    www_authenticate: 'Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"',
+    code_challenge_methods_supported: ['S256'],
+    resource_indicators_supported: true,
+  });
+  assert.equal(clean.ok, true);
+  assert.equal(clean.findingsCount, 0);
+
+  const dirty = auditMcpOAuth({
+    issuer: 'http://auth.example.com',
+    code_challenge_methods_supported: ['S256', 'plain'],
+    resource_indicators_supported: false,
+  });
+  assert.equal(dirty.ok, false);
+  assert.deepEqual(
+    dirty.findings.map((f) => f.rule),
+    ['MCP_OAUTH_MISSING_PRM', 'MCP_OAUTH_PKCE_PLAIN', 'MCP_OAUTH_NO_RESOURCE_INDICATOR', 'MCP_OAUTH_INSECURE_ISSUER']
   );
 });
