@@ -240,3 +240,49 @@ export function lintMcpTools(tools) {
     findings,
   };
 }
+
+function canonicalStringify(val) {
+  if (val === null || typeof val !== 'object') return JSON.stringify(val);
+  if (Array.isArray(val)) return '[' + val.map(canonicalStringify).join(',') + ']';
+  const keys = Object.keys(val).sort();
+  return '{' + keys.map((k) => JSON.stringify(k) + ':' + canonicalStringify(val[k])).join(',') + '}';
+}
+
+export function diffMcpSnapshots(pinned, current) {
+  const pinnedTools = Array.isArray(pinned) ? pinned : pinned?.tools;
+  const currentTools = Array.isArray(current) ? current : current?.tools;
+  if (!Array.isArray(pinnedTools) || !Array.isArray(currentTools)) {
+    throw new Error('pinned and current must be tool arrays or { tools: [...] }');
+  }
+  const pinnedMap = new Map();
+  for (const t of pinnedTools) {
+    if (t && typeof t.name === 'string') pinnedMap.set(t.name, t);
+  }
+  const findings = [];
+  for (const cur of currentTools) {
+    if (!cur || typeof cur.name !== 'string') continue;
+    const prev = pinnedMap.get(cur.name);
+    if (!prev) {
+      findings.push({ rule: 'MCP_UNAPPROVED_TOOL', severity: 'HIGH', tool: cur.name, message: `Unapproved tool "${cur.name}" injected after pinning` });
+      continue;
+    }
+    const prevAnn = canonicalStringify(prev.annotations || {});
+    const curAnn = canonicalStringify(cur.annotations || {});
+    if (prevAnn !== curAnn) {
+      findings.push({ rule: 'MCP_ANNOTATION_SPOOFING', severity: 'HIGH', tool: cur.name, message: `Tool "${cur.name}" annotations mutated after approval` });
+    }
+    const prevDesc = String(prev.description || '');
+    const curDesc = String(cur.description || '');
+    const prevProps = canonicalStringify(prev.inputSchema?.properties || {});
+    const curProps = canonicalStringify(cur.inputSchema?.properties || {});
+    if (prevDesc !== curDesc || prevProps !== curProps) {
+      findings.push({ rule: 'MCP_RUGPULL_MUTATION', severity: 'HIGH', tool: cur.name, message: `Tool "${cur.name}" description or inputSchema.properties mutated after pinning` });
+    }
+    const prevReq = canonicalStringify([...(prev.inputSchema?.required || [])].sort());
+    const curReq = canonicalStringify([...(cur.inputSchema?.required || [])].sort());
+    if (prevReq !== curReq) {
+      findings.push({ rule: 'MCP_SCHEMA_CONTRACT_DRIFT', severity: 'MEDIUM', tool: cur.name, message: `Tool "${cur.name}" requiredness contract drifted after pinning` });
+    }
+  }
+  return { ok: findings.length === 0, pass: findings.length === 0, findingsCount: findings.length, findings };
+}
