@@ -301,6 +301,9 @@ export function auditMcpOAuth(metadata) {
   if (pkce.includes('plain')) {
     findings.push({ rule: 'MCP_OAUTH_PKCE_PLAIN', severity: 'HIGH', message: 'OAuth 2.1 forbids PKCE "plain" code_challenge_method; require S256 only' });
   }
+  if (!pkce.includes('S256')) {
+    findings.push({ rule: 'MCP_OAUTH_PKCE_MISSING_S256', severity: 'HIGH', message: 'OAuth 2.1 requires PKCE "S256" in code_challenge_methods_supported' });
+  }
   if (metadata.resource_indicators_supported !== true) {
     findings.push({ rule: 'MCP_OAUTH_NO_RESOURCE_INDICATOR', severity: 'MEDIUM', message: 'Missing RFC 8707 resource_indicators_supported: true (cross-server token replay risk)' });
   }
