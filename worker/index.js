@@ -170,6 +170,10 @@ const HTML_UI = `<!doctype html>
   <meta property="og:url" content="https://app-mcp-trim.sorcora.com/" />
   <meta property="og:title" content="mcp-trim — Cut MCP Tool-Bloat by 90%" />
   <meta property="og:description" content="Zero-config stdio MCP proxy & live token-bloat auditor. Filter tools/list by allow/deny globs." />
+  <meta property="og:image" content="https://app-mcp-trim.sorcora.com/og-image.png" />
+  <meta name="twitter:image" content="https://app-mcp-trim.sorcora.com/og-image.png" />
+  <link rel="describedby" href="/llms.txt" type="text/markdown" />
+  <link rel="alternate" href="/SKILL.md" type="text/markdown" title="Agent Skill Spec" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="mcp-trim — Cut MCP Tool-Bloat by 90%" />
   <meta name="twitter:description" content="Cut MCP tool-bloat by 90% in 30s. Zero-config stdio MCP proxy & live token-bloat auditor." />
@@ -325,6 +329,14 @@ export default {
       }
       if (request.method === 'GET' && path === '/llms.txt') {
         return new Response(LLMS_TXT, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+      }
+      if (request.method === 'GET' && path === '/robots.txt') {
+        return new Response('User-agent: *
+Allow: /
+Sitemap: https://app-mcp-trim.sorcora.com/llms.txt
+', {
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+        });
       }
       if (request.method === 'GET' && path === '/openapi.json') {
         return Response.json(OPENAPI_JSON);
