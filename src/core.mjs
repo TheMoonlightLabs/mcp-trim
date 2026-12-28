@@ -286,3 +286,27 @@ export function diffMcpSnapshots(pinned, current) {
   }
   return { ok: findings.length === 0, pass: findings.length === 0, findingsCount: findings.length, findings };
 }
+
+export function auditMcpOAuth(metadata) {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+    throw new Error('metadata must be an object');
+  }
+  const findings = [];
+  const prm = metadata.protected_resource_metadata || metadata.resource_metadata;
+  const wwwAuth = String(metadata.www_authenticate || '');
+  if (!prm && !/resource_metadata\s*=/.test(wwwAuth)) {
+    findings.push({ rule: 'MCP_OAUTH_MISSING_PRM', severity: 'HIGH', message: 'Missing RFC 9728 Protected Resource Metadata (or WWW-Authenticate resource_metadata)' });
+  }
+  const pkce = Array.isArray(metadata.code_challenge_methods_supported) ? metadata.code_challenge_methods_supported : [];
+  if (pkce.includes('plain')) {
+    findings.push({ rule: 'MCP_OAUTH_PKCE_PLAIN', severity: 'HIGH', message: 'OAuth 2.1 forbids PKCE "plain" code_challenge_method; require S256 only' });
+  }
+  if (metadata.resource_indicators_supported !== true) {
+    findings.push({ rule: 'MCP_OAUTH_NO_RESOURCE_INDICATOR', severity: 'MEDIUM', message: 'Missing RFC 8707 resource_indicators_supported: true (cross-server token replay risk)' });
+  }
+  const issuer = String(metadata.issuer || '');
+  if (issuer && /^http:\/\//i.test(issuer) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(issuer)) {
+    findings.push({ rule: 'MCP_OAUTH_INSECURE_ISSUER', severity: 'HIGH', message: `Cleartext http:// issuer "${issuer}" is insecure; require https://` });
+  }
+  return { ok: findings.length === 0, pass: findings.length === 0, findingsCount: findings.length, findings };
+}
