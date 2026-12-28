@@ -312,6 +312,50 @@ export default {
       if (request.method === 'GET' && path === '/openapi.json') {
         return Response.json(OPENAPI_JSON);
       }
+      if (path === '/api/envelope') {
+        if (request.method !== 'POST') {
+          return Response.json({ error: 'Method not allowed. Use POST /api/envelope.' }, { status: 405 });
+        }
+        const rawText = await request.text();
+        if (rawText.length > MAX_BODY_BYTES) {
+          return Response.json({ error: 'Payload too large (max 256 KiB).' }, { status: 413 });
+        }
+        let body;
+        try {
+          body = JSON.parse(rawText);
+        } catch {
+          return Response.json({ error: 'Invalid JSON body.' }, { status: 400 });
+        }
+        const sources = Array.isArray(body) ? body : body?.sources;
+        if (!Array.isArray(sources)) {
+          return Response.json({ error: 'Body must be { sources: [...] } or an array.' }, { status: 400 });
+        }
+        const valid = new Set(['searched', 'failed', 'timed_out', 'rate_limited']);
+        const counts = { searched: 0, failed: 0, timed_out: 0, rate_limited: 0 };
+        const normalized = [];
+        for (const item of sources) {
+          if (!item || typeof item !== 'object' || typeof item.source !== 'string' || !item.source.trim()) {
+            return Response.json({ error: 'Each source must have a non-empty string "source".' }, { status: 400 });
+          }
+          const st = String(item.status || '');
+          if (!valid.has(st)) {
+            return Response.json({ error: `Invalid status "${st}". Must be searched|failed|timed_out|rate_limited.` }, { status: 400 });
+          }
+          counts[st] += 1;
+          normalized.push({
+            source: item.source.trim(),
+            status: st,
+            latency_ms: typeof item.latency_ms === 'number' && item.latency_ms >= 0 ? Math.round(item.latency_ms) : 0,
+            result_count: Array.isArray(item.results) ? item.results.length : (typeof item.result_count === 'number' ? item.result_count : 0),
+            error: item.error ? String(item.error) : null,
+          });
+        }
+        return Response.json({
+          ok: true,
+          summary: { total: normalized.length, ...counts, partial_failure: counts.failed > 0 || counts.timed_out > 0 || counts.rate_limited > 0 },
+          sources: normalized,
+        });
+      }
       if (path === '/api/audit') {
         if (request.method !== 'POST') {
           return Response.json({ error: 'Method not allowed. Use POST /api/audit.' }, { status: 405 });
