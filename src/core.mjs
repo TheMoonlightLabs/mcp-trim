@@ -114,9 +114,10 @@ export function auditToolsPayload(payload, { allow = [], deny = [] } = {}) {
 
   const allowArg = parseCsvPatterns(allow).join(',');
   const denyArg = parseCsvPatterns(deny).join(',');
+  const shellSafe = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
   const flags = [
-    allowArg ? `--allow ${allowArg}` : '',
-    denyArg ? `--deny ${denyArg}` : '',
+    allowArg ? `--allow ${shellSafe(allowArg)}` : '',
+    denyArg ? `--deny ${shellSafe(denyArg)}` : '',
   ]
     .filter(Boolean)
     .join(' ');
