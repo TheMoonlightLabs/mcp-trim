@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { auditToolsPayload, filterTools, isToolAllowed, lintMcpTools, wrapSourceEnvelope } from '../src/core.mjs';
+import { auditToolsPayload, diffMcpSnapshots, filterTools, isToolAllowed, lintMcpTools, wrapSourceEnvelope } from '../src/core.mjs';
 
 const SAMPLE_TOOLS = [
   { name: 'read_file', description: 'Read a file from disk', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } },
