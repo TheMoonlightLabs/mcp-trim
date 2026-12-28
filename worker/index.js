@@ -1,0 +1,338 @@
+/**
+ * mcp-trim Cloudflare Worker — Live MCP Tool-Bloat Auditor & Allowlist Generator
+ */
+
+const MAX_BODY_BYTES = 262144; // 256 KiB
+
+function estimateTokens(value) {
+  const str = typeof value === 'string' ? value : JSON.stringify(value ?? '');
+  return Math.max(1, Math.ceil(str.length / 4));
+}
+
+function globToRegex(pattern) {
+  const escaped = String(pattern)
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+  return new RegExp(`^${escaped}$`);
+}
+
+function parseCsvPatterns(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw.map((s) => String(s).trim()).filter(Boolean);
+  return String(raw).split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+function matchesAny(name, patterns) {
+  if (!patterns || patterns.length === 0) return false;
+  return patterns.some((p) => globToRegex(p).test(name));
+}
+
+function extractToolsArray(payload) {
+  if (Array.isArray(payload)) return payload;
+  if (payload && typeof payload === 'object') {
+    if (Array.isArray(payload.tools)) return payload.tools;
+    if (payload.result && Array.isArray(payload.result.tools)) return payload.result.tools;
+  }
+  return null;
+}
+
+function auditToolsPayload(payload, { allow = [], deny = [] } = {}) {
+  const tools = extractToolsArray(payload);
+  if (!tools) {
+    return { error: 'Payload must be a tools array, { tools: [...] }, or JSON-RPC { result: { tools: [...] } }', status: 400 };
+  }
+  const allowList = parseCsvPatterns(allow);
+  const denyList = parseCsvPatterns(deny);
+
+  let beforeTokens = 0;
+  let afterTokens = 0;
+  const kept = [];
+  const blocked = [];
+  const breakdown = [];
+
+  for (const tool of tools) {
+    if (!tool || typeof tool !== 'object' || typeof tool.name !== 'string') {
+      return { error: 'Each tool must be an object with a string "name"', status: 400 };
+    }
+    const tokens = estimateTokens(tool);
+    beforeTokens += tokens;
+    const isAllowed = allowList.length === 0 || matchesAny(tool.name, allowList);
+    const isDenied = denyList.length > 0 && matchesAny(tool.name, denyList);
+    const status = isAllowed && !isDenied ? 'kept' : 'blocked';
+    if (status === 'kept') {
+      kept.push(tool.name);
+      afterTokens += tokens;
+    } else {
+      blocked.push({ name: tool.name, tokens });
+    }
+    breakdown.push({ name: tool.name, tokens, status });
+  }
+
+  breakdown.sort((a, b) => b.tokens - a.tokens);
+  const savedTokens = Math.max(0, beforeTokens - afterTokens);
+  const savedPct = beforeTokens > 0 ? Math.round((savedTokens / beforeTokens) * 1000) / 10 : 0;
+
+  const flags = [
+    allowList.length ? `--allow "${allowList.join(',')}"` : '',
+    denyList.length ? `--deny "${denyList.join(',')}"` : '',
+  ].filter(Boolean).join(' ');
+
+  return {
+    status: 200,
+    data: {
+      stats: {
+        totalTools: tools.length,
+        keptTools: kept.length,
+        blockedTools: blocked.length,
+        beforeTokens,
+        afterTokens,
+        savedTokens,
+        savedPct,
+      },
+      breakdown,
+      blocked,
+      cliCommand: `npx mcp-trim ${flags ? flags + ' ' : ''}-- <your-mcp-command>`,
+    },
+  };
+}
+
+const SKILL_MD = `---
+name: mcp-trim
+description: Zero-config MCP stdio proxy & token-bloat auditor. Filter tools/list by allow/deny globs and block disallowed tools/call.
+---
+
+# mcp-trim
+
+## CLI Usage
+\`\`\`bash
+npx mcp-trim --allow "read_*,search_*" -- npx -y @modelcontextprotocol/server-github
+\`\`\`
+
+## HTTP API
+- \`POST /api/audit\` with \`{ "payload": { "tools": [...] }, "allow": "read_*", "deny": "*_delete" }\`
+- \`GET /openapi.json\` — OpenAPI 3.1 schema
+- \`GET /health\` — Health check
+`;
+
+const LLMS_TXT = `# mcp-trim
+Zero-config MCP stdio proxy & token-bloat auditor.
+- Web Auditor: /
+- API: POST /api/audit
+- OpenAPI: /openapi.json
+- Skill: /SKILL.md
+`;
+
+const OPENAPI_JSON = {
+  openapi: '3.1.0',
+  info: { title: 'mcp-trim Auditor API', version: '0.1.0', description: 'Audit MCP tools/list schemas for token bloat and generate allow/deny filter commands.' },
+  paths: {
+    '/api/audit': {
+      post: {
+        summary: 'Audit an MCP tools/list payload',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['payload'],
+                properties: {
+                  payload: { type: 'object' },
+                  allow: { type: 'string' },
+                  deny: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'Audit report with token savings and CLI command' },
+          '400': { description: 'Invalid JSON or schema' },
+          '413': { description: 'Payload too large (>256 KiB)' },
+        },
+      },
+    },
+  },
+};
+
+const HTML_UI = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>mcp-trim — Cut MCP Tool-Bloat by 90%</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root { --bg: #FAFAFA; --card: #FFFFFF; --border: #E5E7EB; --ink: #0F172A; --muted: #475569; --accent: #0D9488; --accent-hover: #0F766E; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: 'Plus Jakarta Sans', sans-serif; background: var(--bg); color: var(--ink); line-height: 1.5; }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 32px 20px 64px; }
+    header { margin-bottom: 24px; }
+    .badge { display: inline-block; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--accent); background: #CCFBF1; padding: 3px 8px; border-radius: 6px; font-weight: 500; }
+    h1 { font-size: 28px; margin: 10px 0 6px; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); margin: 0; font-size: 15px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 20px; }
+    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+    input, textarea { width: 100%; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; background: #FFF; color: var(--ink); }
+    textarea { min-height: 220px; resize: vertical; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+    button { margin-top: 12px; background: var(--accent); color: #FFF; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 600; font-size: 14px; cursor: pointer; width: 100%; }
+    button:hover { background: var(--accent-hover); }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+    .stat { background: #F8FAFC; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+    .stat-val { font-size: 20px; font-weight: 700; font-family: 'JetBrains Mono', monospace; color: var(--accent); }
+    .stat-lbl { font-size: 12px; color: var(--muted); }
+    pre { background: #F8FAFC; border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-family: 'JetBrains Mono', monospace; font-size: 12px; overflow-x: auto; white-space: pre-wrap; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+    .kept { color: #0D9488; font-weight: 600; }
+    .blocked { color: #DC2626; font-weight: 600; }
+    footer { margin-top: 28px; font-size: 13px; color: var(--muted); display: flex; gap: 16px; }
+    footer a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <span class="badge">mcp-trim v0.1.0</span>
+      <h1>Cut MCP Tool-Bloat & Context Cost</h1>
+      <p class="sub">Paste any MCP <code>tools/list</code> JSON payload to measure per-tool token overhead and generate a zero-config <code>mcp-trim</code> allowlist proxy command.</p>
+    </header>
+    <div class="grid">
+      <div class="card">
+        <div class="row">
+          <div>
+            <label for="allow">Allow globs (comma-separated)</label>
+            <input id="allow" value="read_*,search_*" />
+          </div>
+          <div>
+            <label for="deny">Deny globs (optional)</label>
+            <input id="deny" value="*_delete,*_drop" />
+          </div>
+        </div>
+        <label for="payload">MCP tools/list JSON</label>
+        <textarea id="payload"></textarea>
+        <button id="runBtn">Audit &amp; Trim Tools</button>
+      </div>
+      <div class="card">
+        <div class="stats">
+          <div class="stat"><div class="stat-val" id="sSaved">-</div><div class="stat-lbl">Tokens Saved</div></div>
+          <div class="stat"><div class="stat-val" id="sPct">-</div><div class="stat-lbl">Reduction</div></div>
+          <div class="stat"><div class="stat-val" id="sKept">-</div><div class="stat-lbl">Tools Kept</div></div>
+        </div>
+        <label>Generated CLI Proxy Command</label>
+        <pre id="cliCmd">Click "Audit &amp; Trim Tools" to generate...</pre>
+        <label style="margin-top:12px;">Per-Tool Token Breakdown</label>
+        <table>
+          <thead><tr><th>Tool</th><th>Tokens</th><th>Status</th></tr></thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+    </div>
+    <footer>
+      <a href="/SKILL.md">SKILL.md</a>
+      <a href="/openapi.json">OpenAPI 3.1</a>
+      <a href="/llms.txt">llms.txt</a>
+      <a href="/health">Health</a>
+    </footer>
+  </div>
+  <script>
+    const SAMPLE = {
+      tools: [
+        { name: "read_file", description: "Read a file from the repository", inputSchema: { type: "object", properties: { path: { type: "string" } } } },
+        { name: "search_code", description: "Search code across all branches and commits", inputSchema: { type: "object", properties: { query: { type: "string" }, limit: { type: "number" } } } },
+        { name: "create_issue", description: "Create a new GitHub issue with labels and assignees", inputSchema: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } } } },
+        { name: "delete_repository", description: "Permanently delete a repository and all its history", inputSchema: { type: "object", properties: { repo: { type: "string" }, confirm: { type: "boolean" } } } },
+        { name: "drop_table", description: "Drop a database table permanently", inputSchema: { type: "object", properties: { table: { type: "string" } } } },
+        { name: "update_branch_protection", description: "Modify branch protection rules and required reviewers", inputSchema: { type: "object", properties: { branch: { type: "string" }, enforce_admins: { type: "boolean" } } } }
+      ]
+    };
+    document.getElementById('payload').value = JSON.stringify(SAMPLE, null, 2);
+
+    async function runAudit() {
+      const allow = document.getElementById('allow').value;
+      const deny = document.getElementById('deny').value;
+      let parsed;
+      try {
+        parsed = JSON.parse(document.getElementById('payload').value);
+      } catch (e) {
+        alert('Invalid JSON: ' + e.message);
+        return;
+      }
+      const res = await fetch('/api/audit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payload: parsed, allow, deny })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || 'Audit failed');
+        return;
+      }
+      document.getElementById('sSaved').textContent = data.stats.savedTokens;
+      document.getElementById('sPct').textContent = data.stats.savedPct + '%';
+      document.getElementById('sKept').textContent = data.stats.keptTools + '/' + data.stats.totalTools;
+      document.getElementById('cliCmd').textContent = data.cliCommand;
+      const tbody = document.getElementById('tbody');
+      tbody.innerHTML = data.breakdown.map(r =>
+        '<tr><td><code>' + r.name + '</code></td><td>' + r.tokens + '</td><td class="' + r.status + '">' + r.status + '</td></tr>'
+      ).join('');
+    }
+    document.getElementById('runBtn').addEventListener('click', runAudit);
+    runAudit();
+  </script>
+</body>
+</html>`;
+
+export default {
+  async fetch(request) {
+    try {
+      const url = new URL(request.url);
+      const path = url.pathname;
+
+      if (request.method === 'GET' && path === '/') {
+        return new Response(HTML_UI, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+      }
+      if (request.method === 'GET' && path === '/health') {
+        return Response.json({ ok: true, service: 'mcp-trim', version: '0.1.0' });
+      }
+      if (request.method === 'GET' && path === '/SKILL.md') {
+        return new Response(SKILL_MD, { headers: { 'Content-Type': 'text/markdown; charset=utf-8' } });
+      }
+      if (request.method === 'GET' && path === '/llms.txt') {
+        return new Response(LLMS_TXT, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+      }
+      if (request.method === 'GET' && path === '/openapi.json') {
+        return Response.json(OPENAPI_JSON);
+      }
+      if (path === '/api/audit') {
+        if (request.method !== 'POST') {
+          return Response.json({ error: 'Method not allowed. Use POST /api/audit.' }, { status: 405 });
+        }
+        const rawText = await request.text();
+        if (rawText.length > MAX_BODY_BYTES) {
+          return Response.json({ error: 'Payload too large (max 256 KiB).' }, { status: 413 });
+        }
+        let body;
+        try {
+          body = JSON.parse(rawText);
+        } catch {
+          return Response.json({ error: 'Invalid JSON body.' }, { status: 400 });
+        }
+        const result = auditToolsPayload(body.payload ?? body, { allow: body.allow, deny: body.deny });
+        if (result.error) {
+          return Response.json({ error: result.error }, { status: result.status });
+        }
+        return Response.json(result.data, { status: 200 });
+      }
+      return Response.json({ error: 'Not found' }, { status: 404 });
+    } catch {
+      return Response.json({ error: 'Bad request' }, { status: 400 });
+    }
+  },
+};
