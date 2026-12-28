@@ -36,19 +36,19 @@ test('auditToolsPayload handles JSON-RPC tools/list and returns CLI command', ()
   const report = auditToolsPayload(payload, { allow: 'read_*', deny: '*_repo' });
   assert.equal(report.stats.keptTools, 1);
   assert.equal(report.breakdown.length, 4);
-  assert.match(report.cliCommand, /--allow read_\*/);
-  assert.match(report.cliCommand, /--deny \*_repo/);
+  assert.match(report.cliCommand, /--allow ['"]read_\*['"]/);
+  assert.match(report.cliCommand, /--deny ['"]\*_repo['"]/);
 });
 
 test('auditToolsPayload throws on invalid payload', () => {
   assert.throws(() => auditToolsPayload({ foo: 'bar' }), /Payload must be/);
 });
 
-test('wrapSourceEnvelope tracks searched, failed, timed_out, rate_limited', () => {
+test('wrapSourceEnvelope tracks searched, failed, timed_out, rate_limited with retry_after', () => {
   const env = wrapSourceEnvelope([
     { source: 'github', status: 'searched', latency_ms: 120, results: [{ id: 1 }] },
     { source: 'reddit', status: 'timed_out', latency_ms: 5000, error: 'ETIMEDOUT' },
-    { source: 'hn', status: 'rate_limited', latency_ms: 45, error: '429' },
+    { source: 'hn', status: 'rate_limited', latency_ms: 45, retry_after: '120', error: '429' },
   ]);
   assert.equal(env.ok, true);
   assert.equal(env.summary.total, 3);
@@ -57,4 +57,5 @@ test('wrapSourceEnvelope tracks searched, failed, timed_out, rate_limited', () =
   assert.equal(env.summary.rate_limited, 1);
   assert.equal(env.summary.partial_failure, true);
   assert.equal(env.sources[0].result_count, 1);
+  assert.equal(env.sources[2].retry_after_seconds, 120);
 });
