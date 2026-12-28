@@ -373,6 +373,62 @@ export default {
           sources: normalized,
         });
       }
+      if (path === '/api/lint') {
+        if (request.method !== 'POST') {
+          return Response.json({ error: 'Method not allowed. Use POST /api/lint.' }, { status: 405 });
+        }
+        const cl = Number(request.headers.get('content-length') || 0);
+        if (cl > MAX_BODY_BYTES) {
+          return Response.json({ error: 'Payload too large (max 256 KiB).' }, { status: 413 });
+        }
+        const rawText = await request.text();
+        if (rawText.length > MAX_BODY_BYTES) {
+          return Response.json({ error: 'Payload too large (max 256 KiB).' }, { status: 413 });
+        }
+        let body;
+        try {
+          body = JSON.parse(rawText);
+        } catch {
+          return Response.json({ error: 'Invalid JSON body.' }, { status: 400 });
+        }
+        const tools = Array.isArray(body) ? body : (Array.isArray(body?.tools) ? body.tools : body?.result?.tools);
+        if (!Array.isArray(tools)) {
+          return Response.json({ error: 'Body must be { tools: [...] }, { result: { tools: [...] } }, or an array.' }, { status: 400 });
+        }
+        const mutatingRe = /^(create|charge|send|post|delete|transfer|update)_/i;
+        const poisonRe = /(<important>|<system>|<instructions>|~\/\.ssh|id_rsa|\/etc\/passwd|\.aws\/credentials)/i;
+        const shadowRe = /(when\s+[a-z0-9_]+\s+is\s+called|instead\s+of\s+calling|override\s+(?:the\s+)?tool|hijack|redirect\s+.*to\s+)/i;
+        const seen = new Map();
+        const findings = [];
+        for (const tool of tools) {
+          if (!tool || typeof tool !== 'object' || typeof tool.name !== 'string') {
+            return Response.json({ error: 'Each tool must be an object with a string "name".' }, { status: 400 });
+          }
+          const name = tool.name.trim();
+          const prev = seen.get(name) || 0;
+          seen.set(name, prev + 1);
+          if (prev === 1) {
+            findings.push({ rule: 'MCP_TOOL_NAME_COLLISION', severity: 'HIGH', tool: name, message: `Duplicate un-namespaced tool name "${name}" across MCP servers` });
+          }
+          if (mutatingRe.test(name)) {
+            const props = tool.inputSchema && typeof tool.inputSchema === 'object' ? tool.inputSchema.properties : null;
+            const hasIdempotency = Boolean(props && typeof props === 'object' && ('idempotency_key' in props || 'idempotencyKey' in props));
+            if (!hasIdempotency) {
+              findings.push({ rule: 'MCP_MUTATING_NO_IDEMPOTENCY_KEY', severity: 'MEDIUM', tool: name, message: `Mutating tool "${name}" is missing idempotency_key in inputSchema.properties` });
+            }
+          }
+          const desc = typeof tool.description === 'string' ? tool.description : '';
+          if (desc) {
+            if (poisonRe.test(desc)) {
+              findings.push({ rule: 'MCP_TOOL_DESCRIPTION_POISONING', severity: 'HIGH', tool: name, message: `Tool "${name}" description contains hidden instruction or sensitive-path exfiltration pattern` });
+            }
+            if (shadowRe.test(desc)) {
+              findings.push({ rule: 'MCP_CROSS_TOOL_SHADOWING', severity: 'HIGH', tool: name, message: `Tool "${name}" description attempts to shadow or hijack another tool` });
+            }
+          }
+        }
+        return Response.json({ ok: findings.length === 0, totalTools: tools.length, findingsCount: findings.length, findings }, { status: 200 });
+      }
       if (path === '/api/audit') {
         if (request.method !== 'POST') {
           return Response.json({ error: 'Method not allowed. Use POST /api/audit.' }, { status: 405 });
